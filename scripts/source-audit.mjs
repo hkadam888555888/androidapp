@@ -16,6 +16,7 @@ async function check(name, fn) {
 }
 function assert(condition, message) { if (!condition) throw new Error(message); }
 
+// Parse only the simple GitHub Actions permission forms used here; unsupported YAML fails closed.
 function stripYamlComment(value) {
   return value.replace(/\s+#.*$/u, '').trim();
 }
@@ -218,6 +219,9 @@ await check('workflow permission parser rejects unapproved permission syntax', a
   const inlineWrite = 'permissions: { contents: write }\n';
   const duplicateScope = 'permissions:\n  contents: read\n  contents: write\n';
   const directPush = 'permissions: { contents: read }\njobs:\n  verify:\n    steps:\n      - run: git push origin main\n';
+  const directCommit = 'permissions: { contents: read }\njobs:\n  verify:\n    steps:\n      - run: git -C . commit -m test\n';
+  const oldRepairStep = 'permissions: { contents: read }\njobs:\n  repair:\n    steps:\n      - name: Apply TypeScript fixes\n';
+  const tabIndent = 'permissions:\n\tcontents: write\n';
   const commented = '# permissions: write\njobs:\n  verify:\n    steps:\n      - run: echo safe\n';
   const unrelated = 'jobs:\n  verify:\n    steps:\n      - run: echo "write is not a permission declaration"\n';
 
@@ -229,6 +233,9 @@ await check('workflow permission parser rejects unapproved permission syntax', a
   assert(workflowPermissionPolicyErrors('verify.yml', inlineWrite).some((error) => error.includes('contents:write')), 'inline write permission was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', duplicateScope).some((error) => error.includes('duplicate permission scope')), 'duplicate permission scope was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', directPush).some((error) => error.includes('push directly')), 'direct git push was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', directCommit).some((error) => error.includes('source commits')), 'direct git commit was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', oldRepairStep).some((error) => error.includes('source-repair step')), 'old source-repair step was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', tabIndent).length > 0, 'tab-indented permission block did not fail closed');
   assert(parseWorkflowPermissionBlocks(commented).length === 0, 'commented permission text was treated as a permission block');
   assert(parseWorkflowPermissionBlocks(unrelated).length === 0, 'ordinary step text was treated as a permission block');
   assert(workflowPermissionPolicyErrors('verify.yml', unrelated).some((error) => error.includes('no explicit permissions')), 'missing explicit permissions were not rejected');
