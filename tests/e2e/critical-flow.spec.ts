@@ -32,7 +32,8 @@ test.describe('My Adaptive Routine critical flow', () => {
 
     await page.goto('/planner');
     await page.getByRole('button', { name: 'Generate today' }).click();
-    await expect(page.getByText('Schedule preview')).toBeVisible();
+    await expect(page.locator('.notice-bar')).toHaveText(/^[1-9]\d* daily instances generated in/);
+    await expect(page.locator('.timeline .timeline-item').first()).toBeVisible();
     await page.goto('/today');
     const complete = page.getByRole('button', { name: 'Complete' }).first();
     await expect(complete).toBeVisible();
@@ -54,7 +55,7 @@ test.describe('My Adaptive Routine critical flow', () => {
     const editor = page.getByRole('textbox', { name: 'Roadmap source text' });
     await editor.fill(`${await editor.inputValue()}\n    - Model deployment`);
     await analyzeRoadmapEditor(page);
-    await expect(page.getByText(/Changes since v1/)).toBeVisible();
+    await expect(page.getByRole('heading', { name: /^Changes since v\d+$/ })).toBeVisible();
     await expect(page.getByText(/change\(s\)/)).toBeVisible();
   });
 });
