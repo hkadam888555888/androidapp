@@ -228,7 +228,7 @@ await check('workflow permission parser rejects unapproved permission syntax', a
   assert(workflowPermissionPolicyErrors('verify.yml', broadRead).some((error) => error.includes('read-all')), 'read-all was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', inlineWrite).some((error) => error.includes('contents:write')), 'inline write permission was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', duplicateScope).some((error) => error.includes('duplicate permission scope')), 'duplicate permission scope was not rejected');
-  assert(workflowPermissionPolicyErrors('verify.yml', directPush).some((error) => error.includes('git push')), 'direct git push was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', directPush).some((error) => error.includes('push directly')), 'direct git push was not rejected');
   assert(parseWorkflowPermissionBlocks(commented).length === 0, 'commented permission text was treated as a permission block');
   assert(parseWorkflowPermissionBlocks(unrelated).length === 0, 'ordinary step text was treated as a permission block');
   assert(workflowPermissionPolicyErrors('verify.yml', unrelated).some((error) => error.includes('no explicit permissions')), 'missing explicit permissions were not rejected');
