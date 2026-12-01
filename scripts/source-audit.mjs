@@ -82,7 +82,12 @@ function workflowPermissionPolicyErrors(filename, source) {
 
   const writes = [];
   for (const block of blocks) {
+    const seenScopes = new Set();
     for (const entry of block.entries) {
+      if (seenScopes.has(entry.scope)) {
+        errors.push('duplicate permission scope ' + entry.scope + ' (line ' + block.line + ')');
+      }
+      seenScopes.add(entry.scope);
       if (entry.value === 'write-all' || entry.value === 'read-all') {
         errors.push('broad ' + entry.value + ' permission is not allowed (line ' + block.line + ')');
       }
@@ -209,6 +214,10 @@ await check('workflow permission parser rejects unapproved permission syntax', a
   const readOnlyInline = 'permissions: { contents: read }\njobs:\n  verify:\n    steps:\n      - run: echo write is ordinary text\n';
   const jobLevelWrite = 'jobs:\n  verify:\n    permissions:\n      contents: write\n    steps:\n      - run: echo test\n';
   const broadWrite = 'permissions: write-all\n';
+  const broadRead = 'permissions: read-all\n';
+  const inlineWrite = 'permissions: { contents: write }\n';
+  const duplicateScope = 'permissions:\n  contents: read\n  contents: write\n';
+  const directPush = 'permissions: { contents: read }\njobs:\n  verify:\n    steps:\n      - run: git push origin main\n';
   const commented = '# permissions: write\njobs:\n  verify:\n    steps:\n      - run: echo safe\n';
   const unrelated = 'jobs:\n  verify:\n    steps:\n      - run: echo "write is not a permission declaration"\n';
 
@@ -216,6 +225,10 @@ await check('workflow permission parser rejects unapproved permission syntax', a
   assert(workflowPermissionPolicyErrors('verify.yml', readOnlyInline).length === 0, 'read-only inline permissions were rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', jobLevelWrite).some((error) => error.includes('contents:write')), 'job-level write permission was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', broadWrite).some((error) => error.includes('write-all')), 'write-all was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', broadRead).some((error) => error.includes('read-all')), 'read-all was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', inlineWrite).some((error) => error.includes('contents:write')), 'inline write permission was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', duplicateScope).some((error) => error.includes('duplicate permission scope')), 'duplicate permission scope was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', directPush).some((error) => error.includes('git push')), 'direct git push was not rejected');
   assert(parseWorkflowPermissionBlocks(commented).length === 0, 'commented permission text was treated as a permission block');
   assert(parseWorkflowPermissionBlocks(unrelated).length === 0, 'ordinary step text was treated as a permission block');
   assert(workflowPermissionPolicyErrors('verify.yml', unrelated).some((error) => error.includes('no explicit permissions')), 'missing explicit permissions were not rejected');
