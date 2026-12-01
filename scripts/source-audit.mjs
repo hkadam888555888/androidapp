@@ -1,4 +1,4 @@
-import { readFile, access, stat } from 'node:fs/promises';
+import { readFile, access, stat, readdir } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import path from 'node:path';
 
@@ -15,6 +15,104 @@ async function check(name, fn) {
   }
 }
 function assert(condition, message) { if (!condition) throw new Error(message); }
+
+function stripYamlComment(value) {
+  return value.replace(/\s+#.*$/u, '').trim();
+}
+
+function parsePermissionEntries(value, lineNumber) {
+  const normalized = stripYamlComment(value);
+  if (normalized === 'read-all' || normalized === 'write-all') {
+    return [{ scope: '*', value: normalized }];
+  }
+  if (normalized === '{}') return [];
+  if (normalized.startsWith('{') && normalized.endsWith('}')) {
+    const body = normalized.slice(1, -1).trim();
+    if (!body) return [];
+    return body.split(',').map((part) => {
+      const match = part.trim().match(/^([A-Za-z0-9_-]+)\s*:\s*(?:(["'])(read|write|none)\2|(read|write|none))\s*$/iu);
+      if (!match) throw new Error('unsupported inline permissions entry at line ' + lineNumber + ': ' + part.trim());
+      return { scope: match[1].toLowerCase(), value: (match[3] || match[4]).toLowerCase() };
+    });
+  }
+  throw new Error('unsupported permissions syntax at line ' + lineNumber + ': ' + normalized);
+}
+
+function parseWorkflowPermissionBlocks(source) {
+  const lines = source.split(/\r?\n/u);
+  const blocks = [];
+  for (let index = 0; index < lines.length; index += 1) {
+    const match = lines[index].match(/^([ ]*)permissions\s*:\s*(.*?)\s*$/u);
+    if (!match) continue;
+    const parentIndent = match[1].length;
+    const inline = stripYamlComment(match[2]);
+    if (inline) {
+      blocks.push({ line: index + 1, entries: parsePermissionEntries(inline, index + 1) });
+      continue;
+    }
+
+    const entries = [];
+    for (let child = index + 1; child < lines.length; child += 1) {
+      const raw = lines[child];
+      if (!raw.trim() || /^\s*#/u.test(raw)) continue;
+      if (raw.includes('\t')) throw new Error('tab indentation in permissions block at line ' + (child + 1));
+      const indent = raw.match(/^ */u)[0].length;
+      if (indent <= parentIndent) break;
+      const entryText = stripYamlComment(raw.trim());
+      if (!entryText) continue;
+      const entry = entryText.match(/^([A-Za-z0-9_-]+)\s*:\s*(?:(["'])(read|write|none)\2|(read|write|none))\s*$/iu);
+      if (!entry) throw new Error('unsupported permissions entry at line ' + (child + 1) + ': ' + entryText);
+      entries.push({ scope: entry[1].toLowerCase(), value: (entry[3] || entry[4]).toLowerCase() });
+    }
+    if (!entries.length) throw new Error('empty or unsupported permissions block at line ' + (index + 1));
+    blocks.push({ line: index + 1, entries });
+  }
+  return blocks;
+}
+
+function workflowPermissionPolicyErrors(filename, source) {
+  const errors = [];
+  let blocks;
+  try {
+    blocks = parseWorkflowPermissionBlocks(source);
+  } catch (error) {
+    return [error instanceof Error ? error.message : String(error)];
+  }
+  if (!blocks.length) errors.push('workflow has no explicit permissions block');
+
+  const writes = [];
+  for (const block of blocks) {
+    for (const entry of block.entries) {
+      if (entry.value === 'write-all' || entry.value === 'read-all') {
+        errors.push('broad ' + entry.value + ' permission is not allowed (line ' + block.line + ')');
+      }
+      if (entry.value === 'write') {
+        writes.push(entry);
+        if (filename !== 'repair-build.yml' || entry.scope !== 'actions') {
+          errors.push('unapproved write permission ' + entry.scope + ':write (line ' + block.line + ')');
+        }
+      }
+    }
+  }
+
+  if (filename === 'repair-build.yml') {
+    if (writes.length !== 1 || writes[0]?.scope !== 'actions') {
+      errors.push('repair-build.yml must declare exactly one write scope: actions: write');
+    }
+  } else if (writes.length) {
+    errors.push('only repair-build.yml may declare actions: write');
+  }
+
+  const executableText = source
+    .split(/\r?\n/u)
+    .filter((line) => !/^\s*#/u.test(line))
+    .join('\n');
+  if (/\bgit\s+push\b/iu.test(executableText)) errors.push('workflow must not push directly to any branch');
+  if (/\bgit\s+commit\b/iu.test(executableText)) errors.push('workflow must not create source commits');
+  if (/Apply TypeScript fixes/iu.test(executableText)) errors.push('workflow must not contain the old source-repair step');
+  return errors;
+}
+
 
 const pkg = JSON.parse(await read('package.json'));
 const index = await read('index.html');
@@ -106,15 +204,44 @@ await check('release verification and bundle-budget checks are wired', async () 
   assert(budgetScript.includes('totals.js === 0 || totals.css === 0'), 'bundle budget does not reject missing JS/CSS output');
   await access('scripts/check-bundle-size.mjs', constants.R_OK);
 });
-await check('repair workflow cannot push source changes directly', async () => {
-  const workflow = await read('.github/workflows/repair-build.yml');
-  assert(workflow.includes('permissions:\n  actions: write'), 'workflow permissions must be limited to actions:write');
-  assert(!/^\s*contents:\s*write\s*$/mu.test(workflow), 'workflow must not have contents:write permission');
-  assert(!/\bgit\s+push\b/iu.test(workflow), 'workflow must not push directly to any branch');
-  assert(!/\bgit\s+commit\b/iu.test(workflow), 'workflow must not create source commits');
-  assert(!/Apply TypeScript fixes/iu.test(workflow), 'workflow must not mutate source files');
-  assert(workflow.includes('for workflow in verify.yml android-apk.yml'), 'verification and APK workflows must both be dispatched');
-  assert(workflow.includes('/actions/workflows/${workflow}/dispatches'), 'workflow dispatch endpoint is missing');
+await check('workflow permission parser rejects unapproved permission syntax', async () => {
+  const allowedRepair = 'permissions:\n  actions: write\njobs:\n  dispatch:\n    steps:\n      - run: echo safe\n';
+  const readOnlyInline = 'permissions: { contents: read }\njobs:\n  verify:\n    steps:\n      - run: echo write is ordinary text\n';
+  const jobLevelWrite = 'jobs:\n  verify:\n    permissions:\n      contents: write\n    steps:\n      - run: echo test\n';
+  const broadWrite = 'permissions: write-all\n';
+  const commented = '# permissions: write\njobs:\n  verify:\n    steps:\n      - run: echo safe\n';
+  const unrelated = 'jobs:\n  verify:\n    steps:\n      - run: echo "write is not a permission declaration"\n';
+
+  assert(workflowPermissionPolicyErrors('repair-build.yml', allowedRepair).length === 0, 'allowed dispatcher permissions were rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', readOnlyInline).length === 0, 'read-only inline permissions were rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', jobLevelWrite).some((error) => error.includes('contents:write')), 'job-level write permission was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', broadWrite).some((error) => error.includes('write-all')), 'write-all was not rejected');
+  assert(parseWorkflowPermissionBlocks(commented).length === 0, 'commented permission text was treated as a permission block');
+  assert(parseWorkflowPermissionBlocks(unrelated).length === 0, 'ordinary step text was treated as a permission block');
+  assert(workflowPermissionPolicyErrors('verify.yml', unrelated).some((error) => error.includes('no explicit permissions')), 'missing explicit permissions were not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', 'permissions: *shared\n').length > 0, 'unsupported YAML alias syntax did not fail closed');
+});
+
+await check('every workflow declares least-privilege permissions and no direct source writes', async () => {
+  const workflowDirectory = '.github/workflows';
+  const entries = await readdir(workflowDirectory, { withFileTypes: true });
+  const workflowFiles = entries
+    .filter((entry) => entry.isFile() && /\.(?:yml|yaml)$/iu.test(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  assert(workflowFiles.length > 0, 'no workflow files were found');
+  assert(workflowFiles.includes('repair-build.yml'), 'dispatch-only repair workflow is missing');
+
+  for (const filename of workflowFiles) {
+    const source = await read(path.join(workflowDirectory, filename));
+    const errors = workflowPermissionPolicyErrors(filename, source);
+    assert(errors.length === 0, filename + ': ' + errors.join('; '));
+  }
+
+  const dispatcher = await read(path.join(workflowDirectory, 'repair-build.yml'));
+  assert(dispatcher.includes('for workflow in verify.yml android-apk.yml'), 'verification and APK workflows must both be dispatched');
+  assert(/\/actions\/workflows\/\$\{workflow\}\/dispatches/u.test(dispatcher), 'workflow dispatch endpoint is missing');
+  assert(/^\s*on:\s*$/mu.test(dispatcher) && /^\s{2}workflow_dispatch:\s*$/mu.test(dispatcher), 'repair workflow must remain manually dispatched only');
 });
 
 for (const icon of ['public/icons/icon-192.png', 'public/icons/icon-512.png', 'public/icons/icon-512-maskable.png']) {
