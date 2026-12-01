@@ -233,7 +233,7 @@ await check('workflow permission parser rejects unapproved permission syntax', a
   assert(workflowPermissionPolicyErrors('verify.yml', inlineWrite).some((error) => error.includes('contents:write')), 'inline write permission was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', duplicateScope).some((error) => error.includes('duplicate permission scope')), 'duplicate permission scope was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', directPush).some((error) => error.includes('git push')), 'direct git push was not rejected');
-  assert(workflowPermissionPolicyErrors('verify.yml', directCommit).some((error) => error.includes('source commits')), 'direct git commit was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', directCommit).some((error) => error.includes('git commit')), 'direct git commit was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', oldRepairStep).some((error) => error.includes('source-repair step')), 'old source-repair step was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', tabIndent).length > 0, 'tab-indented permission block did not fail closed');
   assert(parseWorkflowPermissionBlocks(commented).length === 0, 'commented permission text was treated as a permission block');
