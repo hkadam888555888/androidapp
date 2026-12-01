@@ -113,8 +113,8 @@ function workflowPermissionPolicyErrors(filename, source) {
     .split(/\r?\n/u)
     .filter((line) => !/^\s*#/u.test(line))
     .join('\n');
-  if (/\bgit\s+push\b/iu.test(executableText)) errors.push('workflow must not push directly to any branch');
-  if (/\bgit\s+commit\b/iu.test(executableText)) errors.push('workflow must not create source commits');
+  if (/\bgit\b[^\r\n]*\bpush\b/iu.test(executableText)) errors.push('workflow must not invoke git push');
+  if (/\bgit\b[^\r\n]*\bcommit\b/iu.test(executableText)) errors.push('workflow must not invoke git commit');
   if (/Apply TypeScript fixes/iu.test(executableText)) errors.push('workflow must not contain the old source-repair step');
   return errors;
 }
@@ -232,7 +232,7 @@ await check('workflow permission parser rejects unapproved permission syntax', a
   assert(workflowPermissionPolicyErrors('verify.yml', broadRead).some((error) => error.includes('read-all')), 'read-all was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', inlineWrite).some((error) => error.includes('contents:write')), 'inline write permission was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', duplicateScope).some((error) => error.includes('duplicate permission scope')), 'duplicate permission scope was not rejected');
-  assert(workflowPermissionPolicyErrors('verify.yml', directPush).some((error) => error.includes('push directly')), 'direct git push was not rejected');
+  assert(workflowPermissionPolicyErrors('verify.yml', directPush).some((error) => error.includes('git push')), 'direct git push was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', directCommit).some((error) => error.includes('source commits')), 'direct git commit was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', oldRepairStep).some((error) => error.includes('source-repair step')), 'old source-repair step was not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', tabIndent).length > 0, 'tab-indented permission block did not fail closed');
