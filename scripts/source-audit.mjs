@@ -40,7 +40,19 @@ function parsePermissionEntries(value, lineNumber) {
 }
 
 function parseWorkflowPermissionBlocks(source) {
-  const lines = source.split(/\r?\n/u);
+  const rawLines = source.split(/\r?\n/u);
+  const lines = [];
+  let scalarParentIndent = null;
+  for (const raw of rawLines) {
+    const indent = raw.match(/^ */u)[0].length;
+    if (scalarParentIndent !== null) {
+      if (!raw.trim() || indent > scalarParentIndent) continue;
+      scalarParentIndent = null;
+    }
+    lines.push(raw);
+    // Ignore literal/folded YAML block-scalar payloads, including shell here-docs.
+    if (/^([ ]*)(?:-[ ]+)?[A-Za-z0-9_\"'-][^:]*:\s*[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:\s+#.*)?$/u.test(raw)) scalarParentIndent = indent;
+  }
   const blocks = [];
   for (let index = 0; index < lines.length; index += 1) {
     const match = lines[index].match(/^([ ]*)permissions\s*:\s*(.*?)\s*$/u);
@@ -224,6 +236,9 @@ await check('workflow permission parser rejects unapproved permission syntax', a
   const tabIndent = 'permissions:\n\tcontents: write\n';
   const commented = '# permissions: write\njobs:\n  verify:\n    steps:\n      - run: echo safe\n';
   const unrelated = 'jobs:\n  verify:\n    steps:\n      - run: echo "write is not a permission declaration"\n';
+  const literalBlock = "permissions: { contents: read }\njobs:\n  verify:\n    steps:\n      - run: |\n          cat <<'EOF'\n          permissions:\n            contents: write\n          EOF\n";
+  const foldedBlock = "permissions: { contents: read }\njobs:\n  verify:\n    steps:\n      - run: >-\n          echo safe\n          permissions: write-all\n";
+  const scalarOnly = "jobs:\n  verify:\n    steps:\n      - run: |\n          permissions: write-all\n          echo safe\n";
 
   assert(workflowPermissionPolicyErrors('repair-build.yml', allowedRepair).length === 0, 'allowed dispatcher permissions were rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', readOnlyInline).length === 0, 'read-only inline permissions were rejected');
@@ -238,6 +253,9 @@ await check('workflow permission parser rejects unapproved permission syntax', a
   assert(workflowPermissionPolicyErrors('verify.yml', tabIndent).length > 0, 'tab-indented permission block did not fail closed');
   assert(parseWorkflowPermissionBlocks(commented).length === 0, 'commented permission text was treated as a permission block');
   assert(parseWorkflowPermissionBlocks(unrelated).length === 0, 'ordinary step text was treated as a permission block');
+  assert(workflowPermissionPolicyErrors('verify.yml', literalBlock).length === 0, 'literal block-scalar payload was treated as permissions');
+  assert(workflowPermissionPolicyErrors('verify.yml', foldedBlock).length === 0, 'folded block-scalar payload was treated as permissions');
+  assert(workflowPermissionPolicyErrors('verify.yml', scalarOnly).some((error) => error.includes('no explicit permissions')), 'scalar-only fake permissions bypassed explicit-permissions requirement');
   assert(workflowPermissionPolicyErrors('verify.yml', unrelated).some((error) => error.includes('no explicit permissions')), 'missing explicit permissions were not rejected');
   assert(workflowPermissionPolicyErrors('verify.yml', 'permissions: *shared\n').length > 0, 'unsupported YAML alias syntax did not fail closed');
 });
