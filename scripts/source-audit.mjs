@@ -51,7 +51,7 @@ function parseWorkflowPermissionBlocks(source) {
     }
     lines.push(raw);
     // Ignore literal/folded YAML block-scalar payloads, including shell here-docs.
-    if (/^([ ]*)(?:-[ ]+)?[A-Za-z0-9_\"'-][^:]*:\s*[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:\s+#.*)?$/u.test(raw)) scalarParentIndent = indent;
+    if (/^([ ]*)(?:-[ ]+)?[A-Za-z0-9_"'-][^:]*:\s*[|>](?:[1-9][+-]?|[+-][1-9]?)?(?:\s+#.*)?$/u.test(raw)) scalarParentIndent = indent;
   }
   const blocks = [];
   for (let index = 0; index < lines.length; index += 1) {
